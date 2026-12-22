@@ -1,0 +1,36 @@
+<Project>
+  <!--
+    References to the game's assemblies and to BepInEx 5.
+
+    All references are resolved from $(GameDir) (see Directory.Build.props) and are never
+    copied to the output folder, because the game and BepInEx already provide them at runtime.
+  -->
+  <ItemGroup>
+    <Reference Include="BepInEx" HintPath="$(BepInExCoreDir)\BepInEx.dll" Private="false" />
+    <Reference Include="0Harmony" HintPath="$(BepInExCoreDir)\0Harmony.dll" Private="false" />
+    <Reference Include="MonoMod.RuntimeDetour" HintPath="$(BepInExCoreDir)\MonoMod.RuntimeDetour.dll" Private="false" />
+    <Reference Include="MonoMod.Utils" HintPath="$(BepInExCoreDir)\MonoMod.Utils.dll" Private="false" />
+
+    <Reference Include="Assembly-CSharp" HintPath="$(GameManagedDir)\Assembly-CSharp.dll" Private="false" />
+    <Reference Include="Assembly-CSharp-firstpass" HintPath="$(GameManagedDir)\Assembly-CSharp-firstpass.dll" Private="false" />
+    <Reference Include="SteamManager" HintPath="$(GameManagedDir)\SteamManager.dll" Private="false" />
+    <Reference Include="com.rlabrecque.steamworks.net" HintPath="$(GameManagedDir)\com.rlabrecque.steamworks.net.dll" Private="false" />
+    <Reference Include="GalaxyCSharp" HintPath="$(GameManagedDir)\GalaxyCSharp.dll" Private="false" />
+    <Reference Include="TKoU.UniversalSaveSystem.Core" HintPath="$(GameManagedDir)\TKoU.UniversalSaveSystem.Core.dll" Private="false" />
+    <Reference Include="TKoU.UniversalPlatformSystem.Core" HintPath="$(GameManagedDir)\TKoU.UniversalPlatformSystem.Core.dll" Private="false" />
+    <Reference Include="Unity.Netcode.Runtime" HintPath="$(GameManagedDir)\Unity.Netcode.Runtime.dll" Private="false" />
+    <Reference Include="Unity.Networking.Transport" HintPath="$(GameManagedDir)\Unity.Networking.Transport.dll" Private="false" />
+    <Reference Include="UnityEngine" HintPath="$(GameManagedDir)\UnityEngine.dll" Private="false" />
+    <Reference Include="UnityEngine.CoreModule" HintPath="$(GameManagedDir)\UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="UnityEngine.JSONSerializeModule" HintPath="$(GameManagedDir)\UnityEngine.JSONSerializeModule.dll" Private="false" />
+    <Reference Include="UnityEngine.UI" HintPath="$(GameManagedDir)\UnityEngine.UI.dll" Private="false" />
+    <Reference Include="UnityEngine.UIModule" HintPath="$(GameManagedDir)\UnityEngine.UIModule.dll" Private="false" />
+    <Reference Include="Unity.TextMeshPro" HintPath="$(GameManagedDir)\Unity.TextMeshPro.dll" Private="false" />
+    <Reference Include="Newtonsoft.Json" HintPath="$(GameManagedDir)\Newtonsoft.Json.dll" Private="false" />
+  </ItemGroup>
+
+  <!-- Source shared by the server and the client plugin (connection protocol). -->
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)..\src\Shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

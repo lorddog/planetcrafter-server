@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Server-side BepInEx plugin: turns a regular Planet Crafter installation into a
+    headless dedicated server.
+  -->
+  <PropertyGroup>
+    <AssemblyName>PlanetCrafter.DedicatedServer</AssemblyName>
+    <RootNamespace>PlanetCrafter.DedicatedServer</RootNamespace>
+    <Version>1.0.0</Version>
+    <Description>Headless dedicated server for The Planet Crafter (BepInEx 5 plugin).</Description>
+    <DeployGameDir>$(GameDir)</DeployGameDir>
+  </PropertyGroup>
+
+  <Import Project="..\..\build\GameReferences.props" />
+  <Import Project="..\..\build\Deploy.targets" />
+</Project>

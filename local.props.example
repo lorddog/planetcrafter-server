@@ -1,0 +1,16 @@
+<Project>
+  <!--
+    Copy this file to local.props and adjust the paths for your machine.
+    local.props is ignored by git.
+  -->
+  <PropertyGroup>
+    <!-- A Planet Crafter installation with BepInEx 5 installed (ideally a copy used only as server). -->
+    <GameDir>C:\Servers\PlanetCrafter</GameDir>
+
+    <!-- Optional: a game installation used to play (with BepInEx), receives the client plugin. -->
+    <ClientGameDir></ClientGameDir>
+
+    <!-- Copy the built plugins into the BepInEx\plugins folders after each build. -->
+    <DeployToGame>true</DeployToGame>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,47 @@
+#!/bin/bash
+# Logs in to Steam once and stores the login in the Steam volume, so that SteamCMD can download
+# and update the game later without asking. Run it in a terminal:
+#
+#   docker compose exec server-1 steam-login [steam-user-name]
+#
+# SteamCMD itself asks for the password and, if Steam Guard is on, for the code. The password is
+# never stored: SteamCMD keeps only its own login token in the volume.
+set -Eeuo pipefail
+source /opt/planetcrafter/lib/common.sh
+run_as_server_user "$@"
+
+if [ ! -t 0 ]; then
+    echo "steam-login needs a terminal: docker compose exec <service> steam-login" >&2
+    exit 1
+fi
+
+install_steamcmd
+
+user=${1:-$(steam_user)}
+if [ -n "$user" ]; then
+    read -r -p "Steam user name [$user]: " answer
+    user=${answer:-$user}
+else
+    read -r -p "Steam user name: " user
+fi
+if [ -z "$user" ]; then
+    echo "No user name given." >&2
+    exit 1
+fi
+
+echo "Logging in to Steam as '$user'. SteamCMD asks for the password and the Steam Guard code."
+steamcmd +login "$user" +quit || true
+
+# Check without prompting that the login was stored: without a stored login SteamCMD reports
+# "Cached credentials not found" and "FAILED (No cached credentials ...)".
+check=$(steamcmd +@NoPromptForPassword 1 +login "$user" +quit < /dev/null 2>&1 | strip_colors || true)
+if grep -Eq "FAILED|Cached credentials not found|Login Failure" <<< "$check"; then
+    echo
+    echo "The login was not stored. Run steam-login again." >&2
+    exit 1
+fi
+
+printf '%s\n' "$user" > "$STEAM_USER_FILE"
+date -u +%FT%TZ > "$STEAM_LOGIN_STAMP"
+echo
+echo "Login stored. Servers that wait for it continue by themselves within a few seconds."

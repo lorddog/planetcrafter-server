@@ -1,0 +1,29 @@
+#!/bin/bash
+# Container entrypoint (runs under tini as root). Makes the volumes writable for the server
+# user and then runs the server as that user. Files can belong to someone else when a host
+# folder is mounted (for example ./saves), or when a world was copied in with
+# 'docker compose cp' (owned by root).
+set -Eeuo pipefail
+source /opt/planetcrafter/lib/common.sh
+
+if [ "$(id -u)" = 0 ]; then
+    uid=$(id -u "$SERVER_USER")
+    for dir in "$GAME_DIR" "$DATA_DIR" "$STEAM_HOME"; do
+        mkdir -p "$dir"
+        if [ -z "$(find "$dir" ! -user "$uid" -print -quit)" ]; then
+            continue
+        fi
+
+        find "$dir" ! -user "$uid" -exec chown "$SERVER_USER:$SERVER_USER" {} + 2>/dev/null || true
+        if [ -z "$(find "$dir" ! -user "$uid" -print -quit)" ]; then
+            log "Gave the files in $dir to user $SERVER_USER (uid $uid)."
+        elif ! runuser -u "$SERVER_USER" -- test -w "$dir"; then
+            # Some host folders (Docker Desktop on Windows) keep their owner but let everybody write.
+            warn "User $SERVER_USER (uid $uid) cannot write to $dir; the server will fail to save there."
+        fi
+    done
+    exec setpriv --reuid="$SERVER_USER" --regid="$SERVER_USER" --init-groups \
+        env HOME="/home/$SERVER_USER" /opt/planetcrafter/bin/server "$@"
+fi
+
+exec /opt/planetcrafter/bin/server "$@"

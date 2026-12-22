@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Client-side BepInEx plugin: lets players join a dedicated server by IP address,
+    including players of the Steam version.
+  -->
+  <PropertyGroup>
+    <AssemblyName>PlanetCrafter.DirectConnect</AssemblyName>
+    <RootNamespace>PlanetCrafter.DirectConnect</RootNamespace>
+    <Version>1.0.0</Version>
+    <Description>Direct-IP join for The Planet Crafter dedicated servers (BepInEx 5 plugin).</Description>
+    <DeployGameDir>$(ClientGameDir)</DeployGameDir>
+  </PropertyGroup>
+
+  <Import Project="..\..\build\GameReferences.props" />
+  <Import Project="..\..\build\Deploy.targets" />
+</Project>

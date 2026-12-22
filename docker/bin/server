@@ -1,0 +1,294 @@
+#!/bin/bash
+# Prepares the game and runs the dedicated server. Runs as the server user (see entrypoint).
+#
+#   1. Install or update the game with SteamCMD (waits for a Steam login if there is none).
+#   2. Install BepInEx and build the server plugin against the installed game.
+#   3. Run the game headless under Wine and forward its log to the container output.
+#   4. On SIGTERM (docker stop), ask the server to save and stop, and wait for it.
+set -Eeuo pipefail
+source /opt/planetcrafter/lib/common.sh
+
+UPDATE_ON_START=${UPDATE_ON_START:-true}
+STOP_TIMEOUT=${STOP_TIMEOUT:-90}
+
+readonly LOG_DIR=$DATA_DIR/logs
+readonly PLUGIN_NAME=PlanetCrafter.DedicatedServer
+readonly PLUGIN_DIR=$GAME_DIR/BepInEx/plugins/$PLUGIN_NAME
+readonly BUILD_STAMP=$PLUGIN_DIR/.build-stamp
+readonly BEPINEX_STAMP=$GAME_DIR/BepInEx/.bepinex-version
+readonly UPDATE_STAMP=$GAME_DIR/.last-update-check
+readonly LOGIN_HINT_INTERVAL=600
+# A server that restarts repeatedly (for example after a crash) checks for updates at most this
+# often, so that it does not log in to Steam on every attempt.
+readonly UPDATE_MIN_INTERVAL=900
+
+child_pid=""
+game_pid=""
+stop_requested=false
+stop_deadline=0
+
+# ----- signals -------------------------------------------------------------------------------
+
+# Before the game runs there is nothing to save: stop whatever runs (SteamCMD, the build) and leave.
+on_signal_while_preparing() {
+    log "Stop requested while preparing; exiting."
+    [ -n "$child_pid" ] && kill "$child_pid" 2>/dev/null || true
+    pkill -f "$STEAMCMD_DIR" 2>/dev/null || true
+    exit 0
+}
+
+# While the game runs: let the server save and stop through its command inbox.
+on_signal_while_running() {
+    if ! $stop_requested && [ -n "$game_pid" ] && kill -0 "$game_pid" 2>/dev/null; then
+        stop_requested=true
+        stop_deadline=$((SECONDS + STOP_TIMEOUT))
+        log "Stopping the server: saving the world (up to ${STOP_TIMEOUT} s)."
+        send_command stop
+    fi
+}
+
+# Runs a command in the background and waits for it, so that signals are handled right away.
+run_interruptible() {
+    "$@" &
+    child_pid=$!
+    local status=0
+    wait "$child_pid" || status=$?
+    child_pid=""
+    return "$status"
+}
+
+# Sleeps without delaying signal handling.
+pause() {
+    sleep "$1" &
+    wait $! || true
+}
+
+# Keeps the container running after an error that a restart would not fix, instead of exiting
+# into a restart loop that would also log in to Steam again and again. Ends on docker stop.
+idle_after_error() {
+    warn "The server cannot start; see the messages above. The container waits until it is stopped."
+    while true; do
+        pause 3600
+    done
+}
+
+# ----- game installation ---------------------------------------------------------------------
+
+# Tells the operator how to log in, then waits until steam-login has stored a new login.
+wait_for_login() {
+    local reason=$1
+    local stamp_before
+    stamp_before=$(stat -c %Y "$STEAM_LOGIN_STAMP" 2>/dev/null || echo 0)
+    local next_hint=0
+
+    while [ "$(stat -c %Y "$STEAM_LOGIN_STAMP" 2>/dev/null || echo 0)" = "$stamp_before" ]; do
+        if [ "$SECONDS" -ge "$next_hint" ]; then
+            log "$reason"
+            log "The game is downloaded with SteamCMD and needs a Steam account that owns Planet Crafter."
+            log "Log in once from a terminal on this host (SteamCMD asks for password and Steam Guard code):"
+            log ""
+            log "    docker compose exec <service> steam-login        for example: docker compose exec server-1 steam-login"
+            log ""
+            log "The login is stored in the Steam volume; the server continues by itself afterwards."
+            next_hint=$((SECONDS + LOGIN_HINT_INTERVAL))
+        fi
+        pause 5
+    done
+}
+
+# Installs or updates the game. Returns once an installed game is available.
+update_game() {
+    if [ "$UPDATE_ON_START" != true ] && game_installed; then
+        log "UPDATE_ON_START is off; using the installed game (Steam build $(game_build_id))."
+        return
+    fi
+
+    local last_check
+    last_check=$(stat -c %Y "$UPDATE_STAMP" 2>/dev/null || echo 0)
+    if game_installed && [ $(($(date +%s) - last_check)) -lt "$UPDATE_MIN_INTERVAL" ]; then
+        log "The last update check was less than $((UPDATE_MIN_INTERVAL / 60)) minutes ago; using the installed game (Steam build $(game_build_id))."
+        return
+    fi
+
+    install_steamcmd
+    while true; do
+        local user
+        user=$(steam_user)
+        if [ -z "$user" ]; then
+            if game_installed; then
+                warn "No Steam login is stored, so the game cannot be updated. Starting the installed version."
+                return
+            fi
+            wait_for_login "No Steam login is stored yet."
+            continue
+        fi
+
+        log "Updating the game with SteamCMD (Steam account '$user')."
+        if steamcmd_update "$user"; then
+            touch "$UPDATE_STAMP"
+            log "The game is up to date (Steam build $(game_build_id))."
+            return
+        fi
+
+        if game_installed; then
+            touch "$UPDATE_STAMP"
+            warn "The update failed (see the SteamCMD output above). Starting the installed version (Steam build $(game_build_id))."
+            return
+        fi
+        wait_for_login "SteamCMD could not log in or download the game (see its output above)."
+    done
+}
+
+# Runs SteamCMD's app_update. Never prompts: a missing or expired login makes it fail instead.
+steamcmd_update() {
+    local user=$1
+    local validate=()
+    game_installed || validate=(validate)
+    local output
+    output=$(mktemp)
+
+    run_interruptible bash -c '
+        source /opt/planetcrafter/lib/common.sh
+        steamcmd +@ShutdownOnFailedCommand 1 +@NoPromptForPassword 1 \
+            +@sSteamCmdForcePlatformType windows +force_install_dir "$GAME_DIR" \
+            +login "$2" +app_update "$APP_ID" "${@:3}" +quit < /dev/null 2>&1 \
+            | strip_colors | tee "$1" | sed -u "s/\r/\n/g; s/^/[steamcmd] /"
+    ' steamcmd-update "$output" "$user" "${validate[@]}" || true
+
+    local ok=1
+    grep -q "Success! App '$APP_ID'" "$output" && ok=0
+    rm -f "$output"
+    return "$ok"
+}
+
+# Installs the BepInEx version that ships with the image (keeps its config and plugins).
+install_bepinex() {
+    local wanted
+    wanted=$(cat "$IMAGE_DIR/bepinex.version")
+    if [ -f "$GAME_DIR/BepInEx/core/BepInEx.dll" ] && [ "$(cat "$BEPINEX_STAMP" 2>/dev/null)" = "$wanted" ]; then
+        return
+    fi
+
+    log "Installing BepInEx $wanted."
+    unzip -oq "$IMAGE_DIR/bepinex.zip" -d "$GAME_DIR"
+    printf '%s\n' "$wanted" > "$BEPINEX_STAMP"
+}
+
+# Builds the server plugin from the sources in the image whenever the sources, the game or
+# BepInEx changed, so that a game update never runs with a plugin built for another version.
+build_plugin() {
+    local stamp
+    stamp="$(cat "$IMAGE_DIR/source.sha256") $(sha256sum "$GAME_DIR/Planet Crafter_Data/Managed/Assembly-CSharp.dll" | cut -d' ' -f1) $(cat "$BEPINEX_STAMP")"
+    if [ -f "$PLUGIN_DIR/$PLUGIN_NAME.dll" ] && [ "$(cat "$BUILD_STAMP" 2>/dev/null)" = "$stamp" ]; then
+        log "The server plugin is up to date."
+        return
+    fi
+
+    log "Building the server plugin against the installed game."
+    local build_dir=/tmp/planetcrafter-build
+    rm -rf "$build_dir"
+    cp -r "$IMAGE_DIR/source" "$build_dir"
+    mkdir -p "$GAME_DIR/BepInEx/plugins"
+    if ! run_interruptible bash -c '
+        set -o pipefail
+        dotnet build "$1/src/PlanetCrafter.DedicatedServer/PlanetCrafter.DedicatedServer.csproj" \
+            -c Release -nologo -v quiet -p:GameDir="$2" -p:DeployToGame=true 2>&1 | sed -u "s/^/[build] /"
+    ' build "$build_dir" "$GAME_DIR"; then
+        warn "The server plugin does not build against this game version (Steam build $(game_build_id))."
+        warn "A game update may have changed what the plugin relies on. Update this repository and rebuild"
+        warn "the image (docker compose up -d --build)."
+        idle_after_error
+    fi
+
+    rm -rf "$build_dir"
+    printf '%s\n' "$stamp" > "$BUILD_STAMP"
+}
+
+# ----- running the game ----------------------------------------------------------------------
+
+# Ends all Wine processes of this container.
+end_wine() {
+    wineserver -k 2>/dev/null || true
+}
+
+run_game() {
+    mkdir -p "$LOG_DIR" "$COMMAND_INBOX"
+    if [ -f "$LOG_DIR/player.log" ]; then
+        mv -f "$LOG_DIR/player.log" "$LOG_DIR/player.previous.log"
+    fi
+    rm -f "$BEPINEX_LOG"
+
+    export XDG_RUNTIME_DIR=/tmp/runtime-$SERVER_USER
+    mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+
+    # Unity needs a window even in batch mode when it runs under Wine. A killed container leaves
+    # the display's lock files behind, and Xvfb would not start on a locked display.
+    rm -f /tmp/.X99-lock /tmp/.X11-unix/X99
+    Xvfb :99 -screen 0 1024x768x24 -nolisten tcp > /dev/null 2>&1 &
+    local xvfb_pid=$!
+    export DISPLAY=:99
+
+    # The data directory as the Windows program sees it (Wine maps / to drive Z:).
+    export PLANETCRAFTER_SERVER_DATA_DIR='Z:\server\data'
+
+    log "Starting the game under Wine. Server log follows; Unity's own log is in $LOG_DIR/player.log."
+    cd "$GAME_DIR"
+    # No standard input: under Wine a pending read on it keeps the game from exiting.
+    # Commands reach the server through its command inbox instead (see the console script).
+    wine "Planet Crafter.exe" -batchmode -nographics -logFile 'Z:\server\data\logs\player.log' \
+        < /dev/null > "$LOG_DIR/wine.log" 2>&1 &
+    game_pid=$!
+    trap on_signal_while_running TERM INT
+
+    (
+        for _ in $(seq 1 120); do
+            [ -f "$BEPINEX_LOG" ] && break
+            sleep 1
+        done
+        exec tail -n +1 -F --pid="$game_pid" "$BEPINEX_LOG" 2> /dev/null
+    ) &
+    local tail_pid=$!
+
+    local exit_seen_at=""
+    while kill -0 "$game_pid" 2>/dev/null; do
+        if $stop_requested && [ "$SECONDS" -ge "$stop_deadline" ]; then
+            warn "The server did not stop within ${STOP_TIMEOUT} s; ending it."
+            end_wine
+            break
+        fi
+        if [ -z "$exit_seen_at" ] && grep -q 'Exiting with code' < <(tail -c 65536 "$BEPINEX_LOG" 2>/dev/null); then
+            exit_seen_at=$SECONDS
+        fi
+        if [ -n "$exit_seen_at" ] && [ $((SECONDS - exit_seen_at)) -ge 30 ]; then
+            warn "The game announced its exit 30 s ago but is still running; ending it."
+            end_wine
+            break
+        fi
+        pause 1
+    done
+
+    local code=0
+    wait "$game_pid" || code=$?
+    pause 1
+    kill "$tail_pid" "$xvfb_pid" 2>/dev/null || true
+    end_wine
+    log "The server exited with code $code."
+
+    # Exit code 2: the settings prevent the start (see the error above); a restart would not help.
+    if [ "$code" = 2 ] && ! $stop_requested; then
+        trap on_signal_while_preparing TERM INT
+        warn "Check the settings in compose.yaml and .env, then run: docker compose up -d"
+        idle_after_error
+    fi
+    exit "$code"
+}
+
+# ----- main ----------------------------------------------------------------------------------
+
+trap on_signal_while_preparing TERM INT
+log "Planet Crafter dedicated server container. Image built from sources $(cut -c1-12 "$IMAGE_DIR/source.sha256")."
+
+update_game
+install_bepinex
+build_plugin
+run_game

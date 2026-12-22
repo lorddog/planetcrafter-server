@@ -1,0 +1,28 @@
+<Project>
+  <!--
+    Checks that the game assemblies can be found, and optionally copies the built plugin
+    into the BepInEx plugins folder of $(GameDir) (set DeployToGame=true).
+  -->
+  <Target Name="VerifyGameDir" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(GameManagedDir)\Assembly-CSharp.dll')"
+           Text="Planet Crafter assemblies not found in '$(GameManagedDir)'. Set GameDir in local.props (see local.props.example)." />
+    <Error Condition="!Exists('$(BepInExCoreDir)\BepInEx.dll')"
+           Text="BepInEx 5 not found in '$(BepInExCoreDir)'. Install BepInEx 5 (win_x64) into '$(GameDir)'." />
+  </Target>
+
+  <!--
+    DeployGameDir is set by each project: the server plugin deploys to $(GameDir),
+    the client plugin to $(ClientGameDir). Nothing is deployed while it is empty.
+  -->
+  <Target Name="DeployToGame" AfterTargets="Build" Condition="'$(DeployToGame)' == 'true' and '$(DeployGameDir)' != ''">
+    <Error Condition="!Exists('$(DeployGameDir)\BepInEx\plugins')"
+           Text="Cannot deploy $(AssemblyName): BepInEx is not installed in '$(DeployGameDir)'." />
+    <PropertyGroup>
+      <PluginDeployDir>$(DeployGameDir)\BepInEx\plugins\$(AssemblyName)</PluginDeployDir>
+    </PropertyGroup>
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(PluginDeployDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(TargetDir)$(TargetName).pdb" DestinationFolder="$(PluginDeployDir)" SkipUnchangedFiles="true"
+          Condition="Exists('$(TargetDir)$(TargetName).pdb')" />
+    <Message Importance="high" Text="Deployed $(TargetFileName) to $(PluginDeployDir)" />
+  </Target>
+</Project>

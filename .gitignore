@@ -1,0 +1,29 @@
+# Game binaries and third-party reference material must never be committed.
+_source/
+*.dll
+*.pdb
+
+# Machine-specific build settings (see local.props.example).
+local.props
+
+# Docker Compose secrets such as server passwords (see .env.example).
+.env
+
+# Worlds, backups and logs of the Docker servers (see compose.yaml).
+/saves/
+/saves-*/
+
+# Build output (docker/bin holds scripts and is not build output)
+/src/**/bin/
+/src/**/obj/
+artifacts/
+
+# IDE files
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
+# Runtime data produced by test runs
+*.log

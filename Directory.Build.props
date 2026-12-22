@@ -1,0 +1,38 @@
+<Project>
+  <!--
+    Shared build settings for all projects in this repository.
+
+    The projects compile against the game's own assemblies, which are NOT part of this
+    repository. Point GameDir at a Planet Crafter installation that has BepInEx 5 installed,
+    either in local.props (see local.props.example) or on the command line:
+
+        dotnet build -p:GameDir="D:\Servers\PlanetCrafter"
+  -->
+  <Import Project="$(MSBuildThisFileDirectory)local.props" Condition="Exists('$(MSBuildThisFileDirectory)local.props')" />
+
+  <PropertyGroup>
+    <GameDir Condition="'$(GameDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\The Planet Crafter</GameDir>
+    <GameManagedDir>$(GameDir)\Planet Crafter_Data\Managed</GameManagedDir>
+    <BepInExCoreDir>$(GameDir)\BepInEx\core</BepInExCoreDir>
+
+    <!--
+      Copy the built plugins after every build: the server plugin into $(GameDir), the client
+      plugin into $(ClientGameDir) (a game installation used to play, with BepInEx installed).
+      Leave ClientGameDir empty to skip deploying the client plugin.
+    -->
+    <DeployToGame Condition="'$(DeployToGame)' == ''">false</DeployToGame>
+    <ClientGameDir Condition="'$(ClientGameDir)' == ''"></ClientGameDir>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!-- Unity 6 (Mono) supports .NET Standard 2.1 assemblies. -->
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Deterministic>true</Deterministic>
+    <DebugType>portable</DebugType>
+    <Authors>Planet Crafter Dedicated Server contributors</Authors>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,10 @@
+# Only what the image needs; everything else (game files, local settings, build output) stays out.
+*
+!Directory.Build.props
+!PlanetCrafterServer.sln
+!build/
+!src/
+!docker/
+build/release/
+src/**/bin/
+src/**/obj/

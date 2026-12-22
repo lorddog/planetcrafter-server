@@ -1,0 +1,119 @@
+# Planet Crafter dedicated server(s) with Docker Compose. See docs/docker.md.
+#
+#   docker compose up -d --build                     build the image and start all servers
+#   docker compose exec server-1 steam-login         once: store a Steam login for downloads
+#   docker compose logs -f server-1                  follow the server log
+#   docker compose exec server-1 console status      send a server command
+#   docker compose stop                              save the worlds and stop
+#
+# Each server needs its own service block below with its own host port, game volume and save
+# folder (server-1: ./saves). All servers share the Steam login (volume "steam").
+# Password, allowed players, planet, game mode, world name and automatic pause come from the file .env
+# (see .env.example).
+
+name: planetcrafter
+
+# Settings shared by all servers.
+x-server: &server
+  image: planetcrafter-server:local
+  build:
+    context: .
+    dockerfile: docker/Dockerfile
+  restart: unless-stopped
+  # Time to save the world before Docker ends the container (the server needs a few seconds).
+  stop_grace_period: 2m
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "5"
+
+services:
+  server-1:
+    <<: *server
+    ports:
+      # "<host port>:7777/udp" - players join with <address of this host>:<host port>.
+      - "7777:7777/udp"
+    environment:
+      # Name of the server (also the name of the hidden host player in the world).
+      PLANETCRAFTER_SERVER_NAME: "Planet Crafter Server"
+      # The hidden host player stands at the starting point and is invisible to players.
+      # "false" shows it there (players bump into it).
+      # PLANETCRAFTER_SERVER_HIDE_HOST: "true"
+      # DLC planets the server offers: Humble, Toxicity, Magnetaris (comma-separated), or empty.
+      # PLANETCRAFTER_SERVER_DLC_PLANETS: ""
+      PLANETCRAFTER_SERVER_DLC_PLANETS: "Humble, Toxicity, Magnetaris"
+      # Planet and game mode choose the world: the server runs the last world that started on this
+      # planet with this mode, and creates one if there is none. Worlds of other planets are kept;
+      # switch back and they continue. Apply a change with: docker compose up -d
+      # Starting planet, as in the game's "New game" dialog:
+      #   Prime, Humble (DLC), Selenea, Toxicity (DLC), Magnetaris (DLC)
+      # A DLC planet must also be listed in PLANETCRAFTER_SERVER_DLC_PLANETS.
+      PLANETCRAFTER_SERVER_PLANET: "${SERVER_PLANET:-Prime}"
+      # PLANETCRAFTER_SERVER_PLANET: "Prime"
+      # PLANETCRAFTER_SERVER_PLANET: "Humble"
+      # PLANETCRAFTER_SERVER_PLANET: "Selenea"
+      # PLANETCRAFTER_SERVER_PLANET: "Toxicity"
+      # PLANETCRAFTER_SERVER_PLANET: "Magnetaris"
+      # Game mode: Chill, Standard, Intense, Hardcore or Creative.
+      # PLANETCRAFTER_SERVER_GAME_MODE: "Standard"
+      PLANETCRAFTER_SERVER_GAME_MODE: "${SERVER_GAMEMODE:-Standard}"
+      # Load a world by its file name in "saves", without ".json" (for example "MyWorld" for
+      # saves/MyWorld.json). Planet and game mode are then ignored. Empty: chosen by planet and mode.
+      # Spelling and case must match the file exactly; an unknown name creates a new world.
+      PLANETCRAFTER_SERVER_WORLD_NAME: "${SERVER_WORLD:-}"
+      # "true": the world pauses while no player is connected (machines, growth, terraformation, day
+      # and night stop) and continues as soon as a player connects. "false": it also runs without players.
+      PLANETCRAFTER_SERVER_AUTOPAUSE: "${SERVER_AUTOPAUSE:-false}"
+
+      # Server password: every player who joins must type it into the chat, or is removed after
+      # PASSWORD_TIMEOUT seconds or PASSWORD_ATTEMPTS wrong tries. Nobody else sees what they type.
+      # Put the password into the file ".env" next to this file, one line: SERVER_PASSWORD=...
+      # (".env" is not part of git, so the password does not end up in the repository).
+      # No password: leave SERVER_PASSWORD empty or remove the line from ".env".
+      PLANETCRAFTER_SERVER_PASSWORD: "${SERVER_PASSWORD:-}"
+      PLANETCRAFTER_SERVER_PASSWORD_TIMEOUT: "30"
+      PLANETCRAFTER_SERVER_PASSWORD_ATTEMPTS: "3"
+      # Players who may join, comma-separated (from ".env": SERVER_ALLOWED_PLAYERS=Player 1, Mein Char Name).
+      # Names must match exactly, including upper and lower case; anybody else is removed as soon as
+      # the game reports the name. Empty: everybody may join. Players choose their names themselves,
+      # so the list keeps out strangers, but only the password keeps out everybody else.
+      PLANETCRAFTER_SERVER_ALLOWED_PLAYERS: "${SERVER_ALLOWED_PLAYERS:-}"
+      # Chat texts of the password check; placeholders {player}, {seconds}, {attempts}. Default: English.
+      # PLANETCRAFTER_SERVER_PASSWORD_PROMPT: "{player}, bitte gib das Server-Passwort im Chat ein (noch {seconds} s). Nur der Server sieht es."
+      # PLANETCRAFTER_SERVER_PASSWORD_ACCEPTED: "{player} ist angemeldet. Willkommen!"
+      # PLANETCRAFTER_SERVER_PASSWORD_WRONG: "{player}, das Passwort ist falsch. Verbleibende Versuche: {attempts}."
+      # Time zone for log and backup times, e.g. Europe/Berlin.
+      TZ: "UTC"
+      # More settings: see docs/configuration.md.
+    volumes:
+      - server-1-game:/server/game
+      # Worlds (*.json), backups, logs and server state live in the folder "saves" next to this file.
+      # Copy a single-player save (*.json) into it to host it on the server.
+      - ./saves:/server/data
+      - steam:/server/steam
+
+  # A second server with its own world: remove the "#" in front of the following lines and adjust
+  # name, port and settings (the values in ".env" belong to server-1).
+  # server-2:
+  #   <<: *server
+  #   ports:
+  #     - "7778:7777/udp"
+  #   environment:
+  #     PLANETCRAFTER_SERVER_NAME: "Second Server"
+  #     PLANETCRAFTER_SERVER_DLC_PLANETS: ""
+  #     PLANETCRAFTER_SERVER_PLANET: "Prime"
+  #     PLANETCRAFTER_SERVER_GAME_MODE: "Standard"
+  #     PLANETCRAFTER_SERVER_AUTOPAUSE: "false"
+  #     PLANETCRAFTER_SERVER_PASSWORD: ""
+  #     PLANETCRAFTER_SERVER_ALLOWED_PLAYERS: ""
+  #     TZ: "UTC"
+  #   volumes:
+  #     - server-2-game:/server/game
+  #     - ./saves-2:/server/data
+  #     - steam:/server/steam
+
+volumes:
+  steam:
+  server-1-game:
+  # server-2-game:

@@ -1,0 +1,55 @@
+#!/bin/bash
+# Sends a command to the running server and shows what the server logged in reply.
+#
+#   docker compose exec server-1 console status       one command
+#   docker compose exec server-1 console              interactive; type 'exit' or Ctrl+D to leave
+#
+# Note: 'stop' ends the server process; with the restart policy of compose.yaml the container
+# then starts it again (a restart). Use 'docker compose stop' to stop a server.
+set -Eeuo pipefail
+source /opt/planetcrafter/lib/common.sh
+run_as_server_user "$@"
+
+# BepInEx writes its log file in batches, so the reply shows up with a delay of a second or two.
+readonly REPLY_TIMEOUT_SECONDS=15
+readonly REPLY_SETTLE_SECONDS=1.5
+
+if ! game_running; then
+    echo "The server is not running yet (see 'docker compose logs')." >&2
+    exit 1
+fi
+
+# Sends one command, waits until the server has logged it, and prints the lines it wrote since.
+send_and_show() {
+    local command=$1
+    local start
+    start=$(stat -c %s "$BEPINEX_LOG" 2>/dev/null || echo 0)
+    send_command "$command"
+
+    local waited=0
+    until grep -qF -e "] > $command" -e "Unknown command '" < <(tail -c +$((start + 1)) "$BEPINEX_LOG" 2>/dev/null); do
+        if [ "$waited" -ge $((REPLY_TIMEOUT_SECONDS * 4)) ]; then
+            echo "No reply within ${REPLY_TIMEOUT_SECONDS} s; see 'docker compose logs'." >&2
+            return 1
+        fi
+        sleep 0.25
+        waited=$((waited + 1))
+    done
+
+    sleep "$REPLY_SETTLE_SECONDS"
+    tail -c +$((start + 1)) "$BEPINEX_LOG"
+}
+
+if [ $# -gt 0 ]; then
+    send_and_show "$*"
+    exit 0
+fi
+
+echo "Server console. Type 'help' for commands, 'exit' or Ctrl+D to leave the console."
+while IFS= read -r -e -p "> " line; do
+    case "$line" in
+        "") continue ;;
+        exit | quit) break ;;
+    esac
+    send_and_show "$line"
+done
